@@ -1,0 +1,329 @@
+---
+# Main playbook for deploying web hosting software
+- name: Deploy Web Hosting Software on VPSs
+  hosts: webservers
+  become: yes
+  vars_files:
+    - vault.yml
+  vars:
+    # Default values (can be overridden per host)
+    webserver_type: "nginx"  # Options: nginx, apache, caddy, lighttpd, httpd
+    use_ssl: true
+    cert_manager: "letsencrypt"  # Options: letsencrypt, cloudflare, custom
+    domain_name: "{{ inventory_hostname }}"
+    email: "{{ vault_admin_email }}"
+    
+    # Web server specific configurations
+    nginx_config_template: "nginx.conf.j2"
+    apache_config_template: "apache.conf.j2"
+    caddy_config_template: "Caddyfile.j2"
+    
+  tasks:
+    - name: Update package cache (Ubuntu/Debian)
+      apt:
+        update_cache: yes
+      when: ansible_os_family == "Debian"
+      
+    - name: Update package cache (CentOS/RHEL)
+      yum:
+        update_cache: yes
+      when: ansible_os_family == "RedHat"
+
+    - name: Install common packages
+      package:
+        name:
+          - curl
+          - wget
+          - unzip
+          - git
+        state: present
+
+    - name: Install firewall (ufw for Ubuntu/Debian)
+      package:
+        name: ufw
+        state: present
+      when: ansible_os_family == "Debian"
+
+    - name: Install firewall (firewalld for CentOS/RHEL)
+      package:
+        name: firewalld
+        state: present
+      when: ansible_os_family == "RedHat"
+
+    # Nginx Installation and Configuration
+    - block:
+        - name: Install Nginx
+          package:
+            name: nginx
+            state: present
+            
+        - name: Start and enable Nginx
+          systemd:
+            name: nginx
+            state: started
+            enabled: yes
+            
+        - name: Configure Nginx
+          template:
+            src: "{{ nginx_config_template }}"
+            dest: "/etc/nginx/sites-available/{{ domain_name }}"
+            backup: yes
+          notify: reload nginx
+          
+        - name: Enable Nginx site
+          file:
+            src: "/etc/nginx/sites-available/{{ domain_name }}"
+            dest: "/etc/nginx/sites-enabled/{{ domain_name }}"
+            state: link
+          notify: reload nginx
+          
+        - name: Remove default Nginx site
+          file:
+            path: /etc/nginx/sites-enabled/default
+            state: absent
+          notify: reload nginx
+          
+      when: webserver_type == "nginx"
+
+    # Apache Installation and Configuration
+    - block:
+        - name: Install Apache (Ubuntu/Debian)
+          package:
+            name: apache2
+            state: present
+          when: ansible_os_family == "Debian"
+          
+        - name: Install Apache (CentOS/RHEL)
+          package:
+            name: httpd
+            state: present
+          when: ansible_os_family == "RedHat"
+          
+        - name: Start and enable Apache
+          systemd:
+            name: "{{ 'apache2' if ansible_os_family == 'Debian' else 'httpd' }}"
+            state: started
+            enabled: yes
+            
+        - name: Configure Apache virtual host
+          template:
+            src: "{{ apache_config_template }}"
+            dest: "{{ '/etc/apache2/sites-available/' if ansible_os_family == 'Debian' else '/etc/httpd/conf.d/' }}{{ domain_name }}.conf"
+            backup: yes
+          notify: reload apache
+          
+        - name: Enable Apache site (Ubuntu/Debian)
+          command: a2ensite {{ domain_name }}
+          when: ansible_os_family == "Debian"
+          notify: reload apache
+          
+        - name: Enable Apache modules
+          apache2_module:
+            name: "{{ item }}"
+            state: present
+          loop:
+            - rewrite
+            - ssl
+          when: ansible_os_family == "Debian"
+          notify: reload apache
+          
+      when: webserver_type == "apache"
+
+    # Caddy Installation and Configuration
+    - block:
+        - name: Add Caddy GPG key
+          apt_key:
+            url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+            state: present
+          when: ansible_os_family == "Debian"
+          
+        - name: Add Caddy repository (Ubuntu/Debian)
+          apt_repository:
+            repo: "deb https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main"
+            state: present
+          when: ansible_os_family == "Debian"
+          
+        - name: Install Caddy
+          package:
+            name: caddy
+            state: present
+            
+        - name: Create Caddy configuration
+          template:
+            src: "{{ caddy_config_template }}"
+            dest: /etc/caddy/Caddyfile
+            backup: yes
+          notify: reload caddy
+          
+        - name: Start and enable Caddy
+          systemd:
+            name: caddy
+            state: started
+            enabled: yes
+            
+      when: webserver_type == "caddy"
+
+    # Lighttpd Installation and Configuration
+    - block:
+        - name: Install Lighttpd
+          package:
+            name: lighttpd
+            state: present
+            
+        - name: Start and enable Lighttpd
+          systemd:
+            name: lighttpd
+            state: started
+            enabled: yes
+            
+        - name: Configure Lighttpd
+          template:
+            src: "lighttpd.conf.j2"
+            dest: /etc/lighttpd/conf-available/10-{{ domain_name }}.conf
+            backup: yes
+          notify: reload lighttpd
+          
+        - name: Enable Lighttpd configuration
+          file:
+            src: /etc/lighttpd/conf-available/10-{{ domain_name }}.conf
+            dest: /etc/lighttpd/conf-enabled/10-{{ domain_name }}.conf
+            state: link
+          notify: reload lighttpd
+          
+      when: webserver_type == "lighttpd"
+
+    # SSL Certificate Management - Let's Encrypt
+    - block:
+        - name: Install snapd
+          package:
+            name: snapd
+            state: present
+          when: cert_manager == "letsencrypt"
+          
+        - name: Install certbot via snap
+          snap:
+            name: certbot
+            classic: yes
+          when: cert_manager == "letsencrypt"
+          
+        - name: Create certbot symlink
+          file:
+            src: /snap/bin/certbot
+            dest: /usr/bin/certbot
+            state: link
+          when: cert_manager == "letsencrypt"
+          
+        - name: Install certbot plugin for webserver
+          snap:
+            name: "certbot-dns-{{ cert_manager }}"
+          when: cert_manager == "letsencrypt" and webserver_type in ["nginx", "apache"]
+          ignore_errors: yes
+          
+        - name: Obtain SSL certificate with certbot
+          command: >
+            certbot --{{ webserver_type }} -d {{ domain_name }} 
+            --non-interactive --agree-tos --email {{ email }}
+            --redirect
+          when: cert_manager == "letsencrypt" and use_ssl and webserver_type in ["nginx", "apache"]
+          
+      when: use_ssl and cert_manager == "letsencrypt"
+
+    # Firewall Configuration
+    - name: Configure UFW firewall (Ubuntu/Debian)
+      block:
+        - name: Allow SSH
+          ufw:
+            rule: allow
+            port: "{{ ansible_port | default('22') }}"
+            proto: tcp
+            
+        - name: Allow HTTP
+          ufw:
+            rule: allow
+            port: '80'
+            proto: tcp
+            
+        - name: Allow HTTPS
+          ufw:
+            rule: allow
+            port: '443'
+            proto: tcp
+          when: use_ssl
+          
+        - name: Enable UFW
+          ufw:
+            state: enabled
+            policy: deny
+            direction: incoming
+            
+      when: ansible_os_family == "Debian"
+
+    - name: Configure firewalld (CentOS/RHEL)
+      block:
+        - name: Start and enable firewalld
+          systemd:
+            name: firewalld
+            state: started
+            enabled: yes
+            
+        - name: Allow HTTP service
+          firewalld:
+            service: http
+            permanent: yes
+            state: enabled
+            immediate: yes
+            
+        - name: Allow HTTPS service
+          firewalld:
+            service: https
+            permanent: yes
+            state: enabled
+            immediate: yes
+          when: use_ssl
+          
+        - name: Allow SSH on custom port
+          firewalld:
+            port: "{{ ansible_port | default('22') }}/tcp"
+            permanent: yes
+            state: enabled
+            immediate: yes
+            
+      when: ansible_os_family == "RedHat"
+
+    # Create web directory and sample content
+    - name: Create web root directory
+      file:
+        path: "/var/www/{{ domain_name }}"
+        state: directory
+        owner: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+        group: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+        mode: '0755'
+
+    - name: Create sample index.html
+      template:
+        src: index.html.j2
+        dest: "/var/www/{{ domain_name }}/index.html"
+        owner: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+        group: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+        mode: '0644'
+
+  handlers:
+    - name: reload nginx
+      systemd:
+        name: nginx
+        state: reloaded
+        
+    - name: reload apache
+      systemd:
+        name: "{{ 'apache2' if ansible_os_family == 'Debian' else 'httpd' }}"
+        state: reloaded
+        
+    - name: reload caddy
+      systemd:
+        name: caddy
+        state: reloaded
+        
+    - name: reload lighttpd
+      systemd:
+        name: lighttpd
+        state: reloaded

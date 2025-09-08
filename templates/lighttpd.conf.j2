@@ -1,0 +1,61 @@
+# templates/lighttpd.conf.j2
+# Lighttpd configuration for {{ domain_name }}
+
+{% if use_ssl %}
+# HTTPS configuration
+$HTTP["host"] == "{{ domain_name }}" {
+    server.document-root = "/var/www/{{ domain_name }}/"
+    server.name = "{{ domain_name }}"
+    
+    # SSL configuration
+    $SERVER["socket"] == ":443" {
+        ssl.engine = "enable"
+        {% if cert_manager == "letsencrypt" %}
+        ssl.pemfile = "/etc/letsencrypt/live/{{ domain_name }}/fullchain.pem"
+        ssl.privkey = "/etc/letsencrypt/live/{{ domain_name }}/privkey.pem"
+        {% else %}
+        ssl.pemfile = "/etc/ssl/certs/{{ domain_name }}.pem"
+        ssl.privkey = "/etc/ssl/private/{{ domain_name }}.key"
+        {% endif %}
+        
+        # Modern SSL settings
+        ssl.cipher-list = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384"
+        ssl.honor-cipher-order = "disable"
+        ssl.dh-file = "/etc/ssl/certs/dhparam.pem"
+        ssl.ec-curve = "secp384r1"
+        
+        # Security headers
+        setenv.add-response-header = (
+            "Strict-Transport-Security" => "max-age=63072000; includeSubDomains; preload",
+            "X-Frame-Options" => "SAMEORIGIN",
+            "X-Content-Type-Options" => "nosniff",
+            "X-XSS-Protection" => "1; mode=block",
+            "Referrer-Policy" => "no-referrer-when-downgrade"
+        )
+    }
+    
+    # HTTP to HTTPS redirect
+    $SERVER["socket"] == ":80" {
+        url.redirect = ("^/(.*)" => "https://{{ domain_name }}/$1")
+    }
+}
+{% else %}
+# HTTP only configuration
+$HTTP["host"] == "{{ domain_name }}" {
+    server.document-root = "/var/www/{{ domain_name }}/"
+    server.name = "{{ domain_name }}"
+    
+    # Basic security headers
+    setenv.add-response-header = (
+        "X-Frame-Options" => "SAMEORIGIN",
+        "X-Content-Type-Options" => "nosniff",
+        "X-XSS-Protection" => "1; mode=block"
+    )
+}
+{% endif %}
+
+# General settings for {{ domain_name }}
+index-file.names = ( "index.html", "index.htm" )
+static-file.exclude-extensions = ( ".fcgi", ".php", ".rb", "~", ".inc" )
+compress.cache-dir = "/var/cache/lighttpd/compress/"
+compress.filetype = ( "application/javascript", "text/css", "text/html", "text/plain" )

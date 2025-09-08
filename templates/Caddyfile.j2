@@ -1,0 +1,79 @@
+# templates/Caddyfile.j2
+# Caddy configuration for {{ domain_name }}
+
+{% if use_ssl %}
+# HTTPS configuration with automatic certificate management
+{{ domain_name }} {
+    root * /var/www/{{ domain_name }}
+    file_server
+    
+    {% if cert_manager == "letsencrypt" %}
+    # Let's Encrypt automatic certificate
+    tls {{ email }}
+    {% elif cert_manager == "cloudflare" %}
+    # Cloudflare DNS challenge
+    tls {
+        dns cloudflare {{ vault_cloudflare_api_token }}
+    }
+    {% else %}
+    # Custom certificate
+    tls /etc/ssl/certs/{{ domain_name }}.crt /etc/ssl/private/{{ domain_name }}.key
+    {% endif %}
+    
+    # Security headers
+    header {
+        # Enable HSTS
+        Strict-Transport-Security "max-age=63072000"
+        # Prevent clickjacking
+        X-Frame-Options "SAMEORIGIN"
+        # Prevent MIME sniffing
+        X-Content-Type-Options "nosniff"
+        # XSS Protection
+        X-XSS-Protection "1; mode=block"
+        # Referrer policy
+        Referrer-Policy "no-referrer-when-downgrade"
+        # Content Security Policy
+        Content-Security-Policy "default-src 'self' http: https: data: blob: 'unsafe-inline'"
+        # Remove server header
+        -Server
+    }
+    
+    # Logging
+    log {
+        output file /var/log/caddy/{{ domain_name }}.log
+        format json
+    }
+    
+    # Optional: Enable compression
+    encode gzip
+    
+    # Handle .well-known for ACME challenges
+    handle /.well-known/acme-challenge/* {
+        root * /var/lib/caddy/.local/share/caddy
+        file_server
+    }
+}
+{% else %}
+# HTTP only configuration
+http://{{ domain_name }} {
+    root * /var/www/{{ domain_name }}
+    file_server
+    
+    # Basic security headers
+    header {
+        X-Frame-Options "SAMEORIGIN"
+        X-Content-Type-Options "nosniff"
+        X-XSS-Protection "1; mode=block"
+        -Server
+    }
+    
+    # Logging
+    log {
+        output file /var/log/caddy/{{ domain_name }}.log
+        format json
+    }
+    
+    # Optional: Enable compression
+    encode gzip
+}
+{% endif %}

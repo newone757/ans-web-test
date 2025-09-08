@@ -1,0 +1,30 @@
+# vault.yml - Encrypted with ansible-vault
+# Create this file with: ansible-vault create vault.yml
+# Edit with: ansible-vault edit vault.yml
+# View with: ansible-vault view vault.yml
+
+---
+# SSH Configuration
+vault_ssh_user: "local"
+vault_sudo_password: "your_sudo_password"
+vault_ssh_private_key_file: "~/.ssh/vps_managementkey"
+vault_ssh_port: "2089"  # Change to your custom SSH port
+
+# SSL/Certificate Configuration
+vault_admin_email: "admin@yourdomain.com"
+
+# Optional: Database credentials if needed for web applications
+vault_db_password: "local"
+vault_db_user: "local"
+
+# Optional: API keys for certificate managers
+vault_cloudflare_api_token: "your_cloudflare_api_token"
+vault_digitalocean_token: "your_do_token"
+
+# Example of encrypted content (this would be encrypted in practice):
+# $ANSIBLE_VAULT;1.1;AES256
+# 66386439653737336464643464643263363835613539643738663138323736393936613339313338
+# 3564343838653062343432393037383062643030336536320a373932633835653339643739616238
+# 61656434663864666439333530663264656262613064386562643632313037623237633064393562
+# 6664336637646436660a313834343736323139356539623439343538653338386639336330323130
+# 35656564316331346631646338323663653963653061363666653966633561383438
